@@ -1,3 +1,15 @@
+<!-- TODO 1 (check first): BOTH models this README names were shut down by Groq on 2026-08-16:
+llama-3.1-8b-instant (critic) and llama-3.3-70b-versatile (generator). If graph.py/nodes.py still call
+them, generation and critique both fail. Migrate to openai/gpt-oss-20b (critic) and openai/gpt-oss-120b
+(generator), read both IDs from env vars, and raise max_tokens: gpt-oss spends part of it on reasoning.
+Also check what the critic does with empty or unparseable output. If that counts as 'not grounded', every
+question burns the retry budget and returns the fallback answer, which looks like an honest refusal instead
+of an error. After migrating, re-read the Design trade-off paragraph: reasoning models change the
+'critic is cheap and fast' argument.
+TODO 2: hosting contradiction. The live demo URL is rag-critic-loop.streamlit.app (Streamlit Cloud), but
+Tech Stack, Deployment and the cold-start notes say Hugging Face Spaces (Docker). Confirm which is true
+and fix Tech Stack, Deployment, Getting Started note and the cold-start limitation to match. -->
+
 <div align="center">
 
 # 🔁 Self-Healing RAG
@@ -145,7 +157,7 @@ self-healing-rag/
 | Layer | Tool |
 |---|---|
 | Orchestration | [LangGraph](https://www.langchain.com/langgraph) |
-| LLM inference | [Groq](https://groq.com/) (LLaMA 3.1 8B / 3.3 70B) |
+| LLM inference | [Groq](https://groq.com/) (`llama-3.1-8b-instant` critic / `llama-3.3-70b-versatile` generator — **both shut down by Groq 2026-08-16, migration unconfirmed, see TODO at top**) |
 | Vector store | [Chroma](https://www.trychroma.com/) |
 | UI | [Streamlit](https://streamlit.io/) |
 | Deployment | Hugging Face Spaces (Docker) |
@@ -167,6 +179,7 @@ Because the app has no external database — Chroma runs in-process and PDFs are
 
 ## ⚠️ Known Limitations
 
+- **The whole loop may currently be broken.** Both Groq models this app calls (`llama-3.1-8b-instant` as critic, `llama-3.3-70b-versatile` as generator) were shut down on 2026-08-16, and the migration is unconfirmed as of this writing — see the TODO at the top of this file before relying on the live demo.
 - **The loop's own effectiveness isn't quantified yet** — the retry mechanism is real and functional, but there's no eval measuring how often the critic actually catches an ungrounded answer, or how often a retry fixes it. This is the top Roadmap item below, not a hidden gap.
 - **No cross-session persistence** — Chroma runs in-process and PDFs are ingested per session, so re-opening the app means re-uploading your document; nothing is saved between visits.
 - **Retry limit is hardcoded, not user-configurable** — it's set in code rather than exposed in the UI, so you can't currently tune how aggressively the loop retries without editing `graph.py`.
@@ -176,6 +189,7 @@ Because the app has no external database — Chroma runs in-process and PDFs are
 
 ## 🗺️ Roadmap
 
+- [ ] Migrate the generator and critic to `openai/gpt-oss-120b` and `openai/gpt-oss-20b`, and read both model IDs from environment variables so the next Groq retirement is a config change
 - [x] Cyclical retrieve → generate → critique → retry loop (LangGraph `StateGraph`)
 - [x] Two-model split (fast critic, larger generator)
 - [x] Live self-healing trace panel
