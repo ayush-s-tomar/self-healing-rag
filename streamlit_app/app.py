@@ -1,222 +1,256 @@
-﻿import os
+import html
+import os
 import tempfile
+from pathlib import Path
 
 import streamlit as st
 from dotenv import load_dotenv
 
 load_dotenv()
 
-from retrieval import ingest_pdf, collection_is_empty, reset_collection  # noqa: E402
-from graph import run_query  # noqa: E402
+from graph import run_query
+from retrieval import (
+    collection_is_empty,
+    collection_stats,
+    ingest_pdf,
+    reset_collection,
+)
 
-st.set_page_config(page_title="Self-Healing RAG", page_icon="🔁", layout="centered")
+st.set_page_config(
+    page_title="Self-Healing RAG · Grounded answers",
+    page_icon="◈",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
 
-# ---------- Cosmetic: brand accent + button color + placeholder/footer styling ----------
+# The app deliberately owns its visual language instead of relying on Streamlit's
+# default red accent. Keep selectors broad so the experience survives minor
+# Streamlit DOM changes.
 st.markdown(
     """
-    <style>
-    :root {
-        --accent: #6C5CE7;
-        --accent-dark: #4A3F9E;
-    }
-
-    /* Title row with a small color chip for a "product" feel */
-    .shr-title-row {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        margin-bottom: 0.1rem;
-    }
-    .shr-chip {
-        width: 10px;
-        height: 10px;
-        border-radius: 50%;
-        background: linear-gradient(135deg, var(--accent), var(--accent-dark));
-        flex-shrink: 0;
-    }
-
-    /* Primary buttons: brand indigo instead of default red.
-       Different Streamlit versions expose this differently, so target all of them. */
-    button[kind="primary"],
-    button[data-testid="baseButton-primary"],
-    .stButton > button[kind="primary"] {
-        background-color: var(--accent) !important;
-        border-color: var(--accent) !important;
-        color: white !important;
-    }
-    button[kind="primary"]:hover,
-    button[data-testid="baseButton-primary"]:hover,
-    .stButton > button[kind="primary"]:hover {
-        background-color: var(--accent-dark) !important;
-        border-color: var(--accent-dark) !important;
-        color: white !important;
-    }
-
-    /* Idle-state placeholder card */
-    .shr-placeholder {
-        border: 1px dashed rgba(150, 140, 255, 0.35);
-        border-radius: 10px;
-        padding: 1.1rem 1.3rem;
-        background: rgba(108, 92, 231, 0.06);
-        margin-top: 0.6rem;
-        margin-bottom: 1rem;
-    }
-    .shr-placeholder p {
-        margin: 0;
-        font-size: 0.92rem;
-        opacity: 0.85;
-    }
-
-    /* Example question chips */
-    .shr-chip-label {
-        font-size: 0.8rem;
-        opacity: 0.65;
-        margin-bottom: 0.3rem;
-    }
-
-    /* Retry badges in trace */
-    .shr-badge {
-        display: inline-block;
-        font-size: 0.72rem;
-        font-weight: 600;
-        padding: 2px 9px;
-        border-radius: 999px;
-        background: var(--accent);
-        color: white;
-        margin-left: 8px;
-        vertical-align: middle;
-    }
-
-    /* Footer */
-    .shr-footer {
-        margin-top: 3rem;
-        padding-top: 1rem;
-        border-top: 1px solid rgba(255,255,255,0.08);
-        font-size: 0.8rem;
-        opacity: 0.55;
-        text-align: center;
-    }
-    .shr-footer a {
-        color: inherit;
-        text-decoration: underline;
-    }
-    </style>
-    """,
+<style>
+:root { --ink:#eaf0ff; --muted:#8b98b5; --line:rgba(157,174,216,.16); --violet:#8b7cff; --cyan:#62d9ff; --bg:#070b14; }
+[data-testid="stAppViewContainer"] { background: radial-gradient(circle at 80% -10%, rgba(93,77,190,.23), transparent 34rem), var(--bg); }
+[data-testid="stHeader"] { background: transparent; }
+[data-testid="stSidebar"] { background: rgba(10,15,28,.88); border-right:1px solid var(--line); }
+.block-container { max-width: 1220px; padding: 3.2rem 3rem 4rem; }
+.shr-kicker { color:var(--cyan); font-size:.72rem; font-weight:800; letter-spacing:.16em; text-transform:uppercase; margin-bottom:.65rem; }
+.shr-hero { display:flex; justify-content:space-between; gap:2rem; align-items:flex-end; margin-bottom:2.2rem; }
+.shr-hero h1 { font-size:clamp(2.2rem,5vw,4.6rem); letter-spacing:-.065em; line-height:.98; margin:0; max-width:780px; }
+.shr-hero h1 span { background:linear-gradient(100deg,#fff 15%,#aaa0ff 58%,#62d9ff); -webkit-background-clip:text; background-clip:text; color:transparent; }
+.shr-hero p { color:var(--muted); font-size:1.04rem; line-height:1.65; max-width:650px; margin:.9rem 0 0; }
+.shr-pill { border:1px solid rgba(98,217,255,.27); background:rgba(98,217,255,.07); border-radius:999px; color:#bfefff; padding:.5rem .75rem; white-space:nowrap; font-size:.78rem; }
+.shr-card { border:1px solid var(--line); border-radius:20px; background:linear-gradient(145deg,rgba(24,32,54,.78),rgba(10,15,28,.72)); padding:1.2rem 1.35rem; box-shadow:0 20px 60px rgba(0,0,0,.16); }
+.shr-card h3 { margin:0 0 .45rem; font-size:1rem; }
+.shr-muted { color:var(--muted); font-size:.88rem; line-height:1.55; }
+.shr-metric { font-size:1.55rem; font-weight:800; letter-spacing:-.04em; }
+.shr-label { color:var(--muted); font-size:.72rem; text-transform:uppercase; letter-spacing:.1em; }
+.shr-answer { border:1px solid rgba(139,124,255,.35); border-radius:20px; padding:1.5rem 1.6rem; background:linear-gradient(135deg,rgba(83,68,174,.18),rgba(22,31,54,.7)); line-height:1.75; font-size:1.04rem; }
+.shr-source { border-left:2px solid var(--cyan); padding:.65rem .85rem; margin:.55rem 0; background:rgba(98,217,255,.04); border-radius:0 10px 10px 0; }
+.shr-source small { color:var(--muted); }
+.shr-step { border:1px solid var(--line); border-radius:12px; padding:.7rem .85rem; margin:.45rem 0; background:rgba(255,255,255,.025); }
+.shr-footer { color:#66728b; border-top:1px solid var(--line); margin-top:3rem; padding-top:1rem; font-size:.78rem; }
+button[kind="primary"], [data-testid="stFormSubmitButton"] button { background:linear-gradient(135deg,var(--violet),#6253df)!important; border:0!important; box-shadow:0 8px 24px rgba(105,87,225,.28); }
+[data-testid="stFileUploader"] section { border:1px dashed rgba(139,124,255,.4); background:rgba(139,124,255,.04); }
+</style>
+""",
     unsafe_allow_html=True,
 )
 
-st.markdown(
-    '<div class="shr-title-row"><span class="shr-chip"></span>'
-    '<h1 style="margin:0;">Self-Healing RAG</h1></div>',
-    unsafe_allow_html=True,
-)
-st.caption(
-    "A RAG pipeline that critiques its own answers. If a response isn't "
-    "grounded in the retrieved documents, it re-retrieves with a "
-    "reformulated query instead of guessing."
-)
+if "answer_state" not in st.session_state:
+    st.session_state.answer_state = None
+if "query" not in st.session_state:
+    st.session_state.query = ""
 
-# ---------- Sidebar: document management ----------
 with st.sidebar:
-    st.header("📄 Documents")
+    st.markdown("### ◈ Knowledge workspace")
+    st.caption("Build a private, grounded context window for your questions.")
+    uploaded_files = st.file_uploader(
+        "Add one or more PDFs",
+        type=["pdf"],
+        accept_multiple_files=True,
+        help="Documents stay in this app session and are searchable together.",
+    )
+    if uploaded_files and st.button(
+        "Index documents", type="primary", use_container_width=True
+    ):
+        progress = st.progress(0, text="Preparing document index…")
+        total_chunks = 0
+        indexed = []
+        for index, uploaded in enumerate(uploaded_files):
+            with tempfile.NamedTemporaryFile(delete=False, suffix=".pdf") as tmp:
+                tmp.write(uploaded.getvalue())
+                tmp_path = tmp.name
+            try:
+                chunks = ingest_pdf(tmp_path, source_name=uploaded.name)
+                if chunks:
+                    indexed.append(uploaded.name)
+                    total_chunks += chunks
+            finally:
+                Path(tmp_path).unlink(missing_ok=True)
+            progress.progress(
+                (index + 1) / len(uploaded_files), text=f"Indexed {uploaded.name}"
+            )
+        progress.empty()
+        if indexed:
+            st.success(f"Indexed {len(indexed)} document(s) · {total_chunks} chunks")
+            st.session_state.answer_state = None
+        else:
+            st.error(
+                "No extractable text was found. Scanned PDFs need OCR before upload."
+            )
 
-    uploaded_file = st.file_uploader("Upload a PDF", type=["pdf"])
-    if uploaded_file is not None:
-        if st.button("Ingest PDF", type="primary"):
-            with st.spinner("Chunking and embedding..."):
-                with tempfile.NamedTemporaryFile(delete=False, suffix=".pdf") as tmp:
-                    tmp.write(uploaded_file.getvalue())
-                    tmp_path = tmp.name
-                try:
-                    num_chunks = ingest_pdf(tmp_path, source_name=uploaded_file.name)
-                finally:
-                    os.remove(tmp_path)
-
-            if num_chunks > 0:
-                st.success(f"Ingested {num_chunks} chunks from {uploaded_file.name}")
-            else:
-                st.error("No extractable text found in this PDF (it may be scanned/image-based).")
+    stats = collection_stats()
+    st.divider()
+    st.markdown("**Current context**")
+    st.metric("Indexed chunks", stats["chunks"])
+    if stats["sources"]:
+        st.caption("Sources")
+        for source in stats["sources"]:
+            st.markdown(f"`{html.escape(source)}`")
+    else:
+        st.caption("No documents indexed yet")
 
     st.divider()
-    if st.button("🗑️ Reset knowledge base"):
+    max_retries = st.slider(
+        "Self-healing retries", 0, 4, int(os.getenv("MAX_RETRIES", "2"))
+    )
+    if st.button("Clear workspace", use_container_width=True):
         reset_collection()
-        st.success("Collection cleared.")
-
-    st.divider()
+        st.session_state.answer_state = None
+        st.session_state.query = ""
+        st.rerun()
     st.caption(
-        "**Tip for demoing the self-healing loop:** ask a question that's "
-        "only partially covered by your PDF, or phrased very differently "
-        "from the document's wording — that's what tends to trigger a retry."
+        "Tip: ask a question using different wording from the document to watch the recovery loop work."
     )
 
-# ---------- Main: query interface ----------
-has_docs = not collection_is_empty()
+st.markdown(
+    '<div class="shr-hero"><div><div class="shr-kicker">Grounded intelligence · visible reasoning</div>'
+    "<h1>Answers that <span>check themselves.</span></h1>"
+    "<p>Upload your source material, ask anything, and watch the system retrieve, generate, critique, and recover before it answers.</p>"
+    '</div><div class="shr-pill">● Self-healing pipeline online</div></div>',
+    unsafe_allow_html=True,
+)
 
-# Default text input value, filled in by example chips below
-if "shr_query" not in st.session_state:
-    st.session_state.shr_query = ""
+stats = collection_stats()
+metric_cols = st.columns(3)
+for col, value, label in zip(
+    metric_cols,
+    [stats["sources"].__len__(), stats["chunks"], max_retries],
+    ["Documents", "Searchable chunks", "Retry budget"],
+):
+    with col:
+        st.markdown(
+            f'<div class="shr-card"><div class="shr-metric">{value}</div><div class="shr-label">{label}</div></div>',
+            unsafe_allow_html=True,
+        )
 
-if not has_docs:
+st.write("")
+if collection_is_empty():
     st.markdown(
-        '<div class="shr-placeholder"><p>👋 Upload a PDF in the sidebar, then ask a question — '
-        'try something like <em>"What\'s covered under the warranty?"</em> to see a grounded answer, '
-        'or ask about something the doc doesn\'t mention to watch the self-healing retry kick in.</p></div>',
+        '<div class="shr-card"><h3>Your workspace is ready</h3><div class="shr-muted">Add a PDF from the left sidebar to create your searchable context. Then ask a question here. The first query may take a little longer while local embeddings warm up.</div></div>',
         unsafe_allow_html=True,
     )
 else:
-    st.markdown('<div class="shr-chip-label">Try one of these, or type your own below</div>', unsafe_allow_html=True)
-    ex_cols = st.columns(3)
-    example_questions = [
-        "What does this document cover?",
-        "Summarize the key numbers in this doc",
-        "Is there anything about pricing or costs?",
+    st.markdown("#### Ask your workspace")
+    examples = [
+        "Give me the executive summary",
+        "What are the key risks?",
+        "Which figures or dates matter most?",
     ]
-    for col, ex in zip(ex_cols, example_questions):
-        if col.button(ex, use_container_width=True):
-            st.session_state.shr_query = ex
+    example_cols = st.columns(3)
+    for col, example in zip(example_cols, examples):
+        if col.button(example, use_container_width=True):
+            st.session_state.query = example
 
-query = st.text_input("Ask a question about your uploaded document(s)", key="shr_query")
+with st.form("query_form", clear_on_submit=False):
+    query = st.text_area(
+        "Question",
+        key="query",
+        placeholder="Ask a question about your indexed documents…",
+        height=92,
+        label_visibility="collapsed",
+    )
+    submitted = st.form_submit_button(
+        "Run grounded answer  →", type="primary", use_container_width=True
+    )
 
-if st.button("Ask", type="primary") and query:
+if submitted:
     if collection_is_empty():
-        st.error("No documents have been ingested yet. Upload a PDF in the sidebar first.")
+        st.warning("Index at least one PDF before asking a question.")
+    elif not query.strip():
+        st.warning("Enter a question first.")
     else:
-        with st.spinner("Retrieving, generating, and self-checking..."):
-            final_state = run_query(query)
+        with st.spinner("Retrieving context · generating · checking groundedness…"):
+            st.session_state.answer_state = run_query(
+                query.strip(), max_retries=max_retries
+            )
 
-        grounded = final_state.get("grounded")
-        final_status = final_state.get("final_status", "unknown")
-        retry_count = final_state.get("retry_count", 0)
-        answer = final_state.get("answer", "")
-        trace = final_state.get("trace", [])
-        sources = list({c["source"] for c in final_state.get("retrieved_chunks", [])})
+result = st.session_state.answer_state
+if result:
+    grounded = result.get("grounded", False)
+    status = result.get("final_status", "unknown")
+    retry_count = result.get("retry_count", 0)
+    answer = result.get("answer", "")
+    badge = (
+        "Grounded answer" if status == "answered" and grounded else "Cautious fallback"
+    )
+    color = "#72e6b2" if status == "answered" and grounded else "#ffd27d"
+    st.markdown(
+        f'<div style="color:{color};font-weight:800;letter-spacing:.08em;text-transform:uppercase;font-size:.75rem;margin:1.7rem 0 .65rem">● {badge} · {retry_count} recovery attempt(s)</div>',
+        unsafe_allow_html=True,
+    )
+    st.markdown(
+        f'<div class="shr-answer">{html.escape(answer).replace(chr(10), "<br>")}</div>',
+        unsafe_allow_html=True,
+    )
 
-        if final_status == "answered" and grounded:
-            st.success("✅ Grounded answer" + (f" (after {retry_count} retry)" if retry_count else ""))
-        else:
-            st.warning("⚠️ Fell back — couldn't ground a confident answer")
+    sources = result.get("retrieved_chunks", [])
+    source_text = "\n\n".join(
+        f"[{c.get('source', 'unknown')}]\n{c.get('text', '')}" for c in sources
+    )
+    download_text = f"Question: {query}\n\nAnswer:\n{answer}\n\nSources:\n{source_text}"
+    download_col, _ = st.columns([1, 3])
+    with download_col:
+        st.download_button(
+            "Download answer",
+            download_text,
+            file_name="grounded-answer.txt",
+            mime="text/plain",
+            use_container_width=True,
+        )
 
-        st.markdown("### Answer")
-        st.write(answer)
+    left, right = st.columns([1.15, 0.85], gap="large")
+    with left:
+        st.markdown("#### Evidence used")
+        seen = set()
+        for chunk in sources:
+            source = chunk.get("source", "unknown")
+            key = (source, chunk.get("text", "")[:80])
+            if key in seen:
+                continue
+            seen.add(key)
+            excerpt = html.escape(chunk.get("text", "").replace("\n", " "))
+            st.markdown(
+                f'<div class="shr-source"><strong>{html.escape(source)}</strong><br><small>{excerpt[:420]}…</small></div>',
+                unsafe_allow_html=True,
+            )
+    with right:
+        st.markdown("#### Self-healing trace")
+        for index, step in enumerate(result.get("trace", []), 1):
+            name = step.get("step", "event").replace("_", " ").title()
+            detail = (
+                step.get("reason")
+                or step.get("query_used")
+                or step.get("new_query")
+                or "Completed"
+            )
+            st.markdown(
+                f'<div class="shr-step"><strong>{index:02d} · {html.escape(name)}</strong><br><span class="shr-muted">{html.escape(str(detail))[:220]}</span></div>',
+                unsafe_allow_html=True,
+            )
 
-        if sources:
-            st.caption("Sources: " + ", ".join(sources))
-
-        with st.expander("🔍 Self-healing trace (see the critic at work)", expanded=True):
-            retry_seen = 0
-            for i, step in enumerate(trace, start=1):
-                step_name = step.get("step", "unknown")
-                is_retry = "retry" in step_name.lower() or "reformulat" in step_name.lower()
-                badge = ""
-                if is_retry:
-                    retry_seen += 1
-                    badge = f'<span class="shr-badge">Retry {retry_seen}</span>'
-                st.markdown(f"**{i}. {step_name}**{badge}", unsafe_allow_html=True)
-                st.json(step, expanded=False)
-
-# ---------- Footer ----------
 st.markdown(
-    '<div class="shr-footer">Built with LangGraph + Groq + Chroma · '
-    '<a href="https://github.com/ayush-s-tomar/self-healing-rag" target="_blank">View on GitHub</a></div>',
+    '<div class="shr-footer">Self-Healing RAG · LangGraph orchestration · Chroma retrieval · Provider-configurable models · <a href="https://github.com/ayush-s-tomar/self-healing-rag">Source on GitHub</a></div>',
     unsafe_allow_html=True,
 )
