@@ -23,6 +23,8 @@ The app is designed as a small but credible product, not just a notebook demo:
 - A dark, responsive workspace UI with a clear visual hierarchy and evidence-first answer view.
 - Multi-PDF indexing with duplicate-source replacement and a live context inventory.
 - A per-question retry budget, visible recovery trace, and source excerpts.
+- Page-level citations, deduplicated evidence, and normalized relevance scores.
+- Structured critic output with groundedness confidence and unsupported-claim warnings.
 - Downloadable answer + evidence bundle for sharing or review.
 - Provider-configurable model IDs, so model retirement is an environment change rather than a code rewrite.
 - Local Chroma retrieval with no paid embedding API requirement.

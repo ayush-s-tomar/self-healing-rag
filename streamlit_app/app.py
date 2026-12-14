@@ -210,6 +210,7 @@ if result:
     grounded = result.get("grounded", False)
     status = result.get("final_status", "unknown")
     retry_count = result.get("retry_count", 0)
+    confidence = result.get("groundedness_confidence", 0.0)
     answer = result.get("answer", "")
     badge = (
         "Grounded answer" if status == "answered" and grounded else "Cautious fallback"
@@ -224,9 +225,31 @@ if result:
         unsafe_allow_html=True,
     )
 
+    quality_cols = st.columns(3)
+    quality_values = [
+        f"{confidence:.0%}",
+        str(len(result.get("retrieved_chunks", []))),
+        str(retry_count),
+    ]
+    quality_labels = ["Groundedness confidence", "Evidence chunks", "Recovery attempts"]
+    for col, value, label in zip(quality_cols, quality_values, quality_labels):
+        with col:
+            st.markdown(
+                f'<div class="shr-card"><div class="shr-metric">{value}</div><div class="shr-label">{label}</div></div>',
+                unsafe_allow_html=True,
+            )
+
+    unsupported = result.get("unsupported_claims", [])
+    if unsupported:
+        st.warning(
+            "The critic flagged these claims as insufficiently supported: "
+            + "; ".join(unsupported)
+        )
+
     sources = result.get("retrieved_chunks", [])
     source_text = "\n\n".join(
-        f"[{c.get('source', 'unknown')}]\n{c.get('text', '')}" for c in sources
+        f"[{c.get('source', 'unknown')} · page {c.get('page', '?')}]\n{c.get('text', '')}"
+        for c in sources
     )
     download_text = f"Question: {query}\n\nAnswer:\n{answer}\n\nSources:\n{source_text}"
     download_col, _ = st.columns([1, 3])
@@ -245,13 +268,14 @@ if result:
         seen = set()
         for chunk in sources:
             source = chunk.get("source", "unknown")
-            key = (source, chunk.get("text", "")[:80])
+            page = chunk.get("page", "?")
+            key = (source, page, chunk.get("text", "")[:80])
             if key in seen:
                 continue
             seen.add(key)
             excerpt = html.escape(chunk.get("text", "").replace("\n", " "))
             st.markdown(
-                f'<div class="shr-source"><strong>{html.escape(source)}</strong><br><small>{excerpt[:420]}…</small></div>',
+                f'<div class="shr-source"><strong>{html.escape(source)} · page {page}</strong><br><small>Relevance {chunk.get("relevance", 0):.0%} · {excerpt[:420]}…</small></div>',
                 unsafe_allow_html=True,
             )
     with right:
