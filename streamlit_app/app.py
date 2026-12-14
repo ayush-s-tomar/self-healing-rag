@@ -1,6 +1,7 @@
 import html
 import os
 import tempfile
+import uuid
 from pathlib import Path
 
 import streamlit as st
@@ -12,8 +13,10 @@ from graph import run_query
 from retrieval import (
     collection_is_empty,
     collection_stats,
+    configure_collection,
     ingest_pdf,
     reset_collection,
+    session_collection_name,
 )
 
 st.set_page_config(
@@ -61,6 +64,10 @@ if "answer_state" not in st.session_state:
     st.session_state.answer_state = None
 if "query" not in st.session_state:
     st.session_state.query = ""
+if "shr_session_id" not in st.session_state:
+    st.session_state.shr_session_id = uuid.uuid4().hex
+
+configure_collection(session_collection_name(st.session_state.shr_session_id))
 
 with st.sidebar:
     st.markdown("### ◈ Knowledge workspace")
@@ -82,7 +89,11 @@ with st.sidebar:
                 tmp.write(uploaded.getvalue())
                 tmp_path = tmp.name
             try:
-                chunks = ingest_pdf(tmp_path, source_name=uploaded.name)
+                try:
+                    chunks = ingest_pdf(tmp_path, source_name=uploaded.name)
+                except Exception as exc:  # noqa: BLE001 - surface any provider/PDF failure in the UI
+                    st.error(f"Could not index {uploaded.name}: {exc}")
+                    chunks = 0
                 if chunks:
                     indexed.append(uploaded.name)
                     total_chunks += chunks
@@ -182,9 +193,17 @@ if submitted:
         st.warning("Enter a question first.")
     else:
         with st.spinner("Retrieving context · generating · checking groundedness…"):
-            st.session_state.answer_state = run_query(
-                query.strip(), max_retries=max_retries
-            )
+            try:
+                st.session_state.answer_state = run_query(
+                    query.strip(), max_retries=max_retries
+                )
+            except Exception as exc:  # noqa: BLE001 - surface any provider/network failure in the UI
+                st.session_state.answer_state = None
+                st.error(
+                    "The answer service could not complete this request. Check your API key, model name, and network connection, then try again."
+                )
+                with st.expander("Technical details"):
+                    st.code(str(exc))
 
 result = st.session_state.answer_state
 if result:

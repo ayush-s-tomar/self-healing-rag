@@ -45,14 +45,14 @@ flowchart LR
 ```bash
 git clone https://github.com/ayush-s-tomar/self-healing-rag.git
 cd self-healing-rag/streamlit_app
-python -m venv .venv
+python3.11 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 export GROQ_API_KEY="your-key-here"
 streamlit run app.py
 ```
 
-The app opens at `http://localhost:8501`. Upload PDFs from the sidebar, index them, and ask a question from the workspace.
+The app opens at `http://localhost:8501`. Upload PDFs from the sidebar, index them, and ask a question from the workspace. Python 3.11 and 3.12 are supported; Python 3.14 is not currently supported by the pinned dependency set.
 
 ### Configuration
 
@@ -88,11 +88,11 @@ self-healing-rag/
 
 ## Deployment
 
-The repository is compatible with Streamlit Community Cloud and other container-based Streamlit hosts. Set `GROQ_API_KEY` and, if needed, the model environment variables in the host's secrets/configuration panel. The vector store is session-local by design; persistent multi-user storage would be the next infrastructure step.
+The repository is compatible with Streamlit Community Cloud and other container-based Streamlit hosts. Set `GROQ_API_KEY` and, if needed, the model environment variables in the host's secrets/configuration panel. Each Streamlit session receives its own Chroma collection, so uploaded documents are not intentionally shared between users. The current vector store is still process-local; persistent multi-user storage would be the next infrastructure step.
 
 ## Limitations and next steps
 
-PDFs with no extractable text need OCR before indexing. Chroma and uploaded documents are local to the running app session. The critic is a practical guardrail, not a formal guarantee, so an evaluation set would be the next step for measuring retry success and groundedness precision.
+PDFs with no extractable text need OCR before indexing. The critic is a practical guardrail, not a formal guarantee, so an evaluation set would be the next step for measuring retry success and groundedness precision.
 
 ## License
 
