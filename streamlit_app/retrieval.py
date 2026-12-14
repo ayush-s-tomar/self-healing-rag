@@ -4,6 +4,7 @@ import hashlib
 import logging
 import os
 import uuid
+from collections.abc import Iterable
 
 import chromadb
 from chromadb.utils import embedding_functions
@@ -59,12 +60,24 @@ def chunk_text(text: str, chunk_size: int = 900, overlap: int = 160) -> list[str
     ]
 
 
+def chunk_pages(
+    pages: Iterable[str], chunk_size: int = 900, overlap: int = 160
+) -> list[dict]:
+    """Chunk pages independently so every result can cite its PDF page."""
+    output = []
+    for page_number, page_text in enumerate(pages, start=1):
+        for chunk_index, text in enumerate(chunk_text(page_text, chunk_size, overlap)):
+            output.append(
+                {"text": text, "page": page_number, "page_chunk_index": chunk_index}
+            )
+    return output
+
+
 def ingest_pdf(file_path: str, source_name: str) -> int:
-    """Extract, chunk, and index a PDF. Existing copies of the source are replaced."""
+    """Extract and index a PDF while preserving page-level citation metadata."""
     collection = _get_collection()
     reader = PdfReader(file_path)
-    full_text = "\n".join(page.extract_text() or "" for page in reader.pages)
-    chunks = chunk_text(full_text)
+    chunks = chunk_pages(page.extract_text() or "" for page in reader.pages)
     if not chunks:
         return 0
 
@@ -73,8 +86,18 @@ def ingest_pdf(file_path: str, source_name: str) -> int:
         collection.delete(ids=existing["ids"])
 
     ids = [str(uuid.uuid4()) for _ in chunks]
-    metadata = [{"source": source_name, "chunk_index": i} for i in range(len(chunks))]
-    collection.add(documents=chunks, ids=ids, metadatas=metadata)
+    metadata = [
+        {
+            "source": source_name,
+            "page": chunk["page"],
+            "chunk_index": i,
+            "page_chunk_index": chunk["page_chunk_index"],
+        }
+        for i, chunk in enumerate(chunks)
+    ]
+    collection.add(
+        documents=[chunk["text"] for chunk in chunks], ids=ids, metadatas=metadata
+    )
     return len(chunks)
 
 
@@ -88,10 +111,23 @@ def retrieve(query: str, k: int = 4) -> list[dict]:
     documents = results.get("documents", [[]])[0]
     metadatas = results.get("metadatas", [[]])[0]
     distances = results.get("distances", [[]])[0]
-    return [
-        {"text": doc, "source": meta.get("source", "unknown"), "distance": dist}
-        for doc, meta, dist in zip(documents, metadatas, distances)
-    ]
+    seen = set()
+    output = []
+    for doc, meta, dist in zip(documents, metadatas, distances):
+        key = (meta.get("source"), meta.get("page"), doc[:160])
+        if key in seen:
+            continue
+        seen.add(key)
+        output.append(
+            {
+                "text": doc,
+                "source": meta.get("source", "unknown"),
+                "page": meta.get("page"),
+                "distance": dist,
+                "relevance": round(max(0.0, 1.0 - float(dist) / 2.0), 3),
+            }
+        )
+    return output
 
 
 def collection_stats() -> dict:

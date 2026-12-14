@@ -2,7 +2,7 @@ import sys
 
 sys.path.insert(0, "streamlit_app")
 
-from retrieval import chunk_text, session_collection_name
+from retrieval import chunk_pages, chunk_text, session_collection_name
 
 
 def test_chunk_text_normalizes_whitespace_and_overlaps():
@@ -25,3 +25,8 @@ def test_session_collection_name_is_safe_and_stable():
     assert first == session_collection_name("session-a")
     assert first != session_collection_name("session-b")
     assert first.replace("_", "").isalnum()
+
+
+def test_chunk_pages_preserves_page_numbers():
+    chunks = chunk_pages(["page one text", "page two text"])
+    assert {chunk["page"] for chunk in chunks} == {1, 2}
