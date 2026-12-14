@@ -58,6 +58,8 @@ desktop.ini
 # Local Databases
 *.db
 *.sqlite3
+chroma_store/
+streamlit_app/chroma_store/
 
 # Temporary Files
 *.tmp

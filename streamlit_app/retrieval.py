@@ -1,5 +1,7 @@
-"""Document ingestion and local semantic retrieval helpers."""
+"""Document ingestion and session-isolated semantic retrieval helpers."""
 
+import hashlib
+import logging
 import os
 import uuid
 
@@ -11,9 +13,35 @@ CHROMA_DIR = os.getenv("CHROMA_DIR", "./chroma_store")
 COLLECTION_NAME = os.getenv("COLLECTION_NAME", "self_healing_rag")
 _client = chromadb.PersistentClient(path=CHROMA_DIR)
 _embedder = embedding_functions.DefaultEmbeddingFunction()
-_collection = _client.get_or_create_collection(
-    name=COLLECTION_NAME, embedding_function=_embedder
-)
+_collection = None
+_active_collection_name = None
+_logger = logging.getLogger(__name__)
+
+
+def session_collection_name(session_id: str) -> str:
+    """Return a Chroma-safe, non-identifying collection name for a session."""
+    digest = hashlib.sha256(session_id.encode("utf-8")).hexdigest()[:20]
+    return f"{COLLECTION_NAME}_{digest}"
+
+
+def configure_collection(name: str) -> None:
+    """Switch the active index. The UI calls this once per Streamlit session."""
+    global _collection, _active_collection_name
+    if not name or not name.replace("_", "").isalnum():
+        raise ValueError(
+            "Collection name must contain only letters, numbers, and underscores"
+        )
+    if name != _active_collection_name:
+        _collection = _client.get_or_create_collection(
+            name=name, embedding_function=_embedder
+        )
+        _active_collection_name = name
+
+
+def _get_collection():
+    if _collection is None:
+        configure_collection(COLLECTION_NAME)
+    return _collection
 
 
 def chunk_text(text: str, chunk_size: int = 900, overlap: int = 160) -> list[str]:
@@ -23,41 +51,40 @@ def chunk_text(text: str, chunk_size: int = 900, overlap: int = 160) -> list[str
             "chunk_size must be positive and overlap must be smaller than chunk_size"
         )
     normalized = " ".join(text.split())
-    chunks = []
     step = chunk_size - overlap
-    for start in range(0, len(normalized), step):
-        chunk = normalized[start : start + chunk_size].strip()
-        if chunk:
-            chunks.append(chunk)
-    return chunks
+    return [
+        normalized[start : start + chunk_size].strip()
+        for start in range(0, len(normalized), step)
+        if normalized[start : start + chunk_size].strip()
+    ]
 
 
 def ingest_pdf(file_path: str, source_name: str) -> int:
-    """Extract, chunk, and index a PDF. Existing copies of the same source are replaced."""
+    """Extract, chunk, and index a PDF. Existing copies of the source are replaced."""
+    collection = _get_collection()
     reader = PdfReader(file_path)
     full_text = "\n".join(page.extract_text() or "" for page in reader.pages)
     chunks = chunk_text(full_text)
     if not chunks:
         return 0
 
-    # Re-uploading a file should update it, not silently create a duplicate corpus.
-    existing = _collection.get(where={"source": source_name}, include=[])
+    existing = collection.get(where={"source": source_name}, include=[])
     if existing.get("ids"):
-        _collection.delete(ids=existing["ids"])
+        collection.delete(ids=existing["ids"])
 
     ids = [str(uuid.uuid4()) for _ in chunks]
     metadata = [{"source": source_name, "chunk_index": i} for i in range(len(chunks))]
-    _collection.add(documents=chunks, ids=ids, metadatas=metadata)
+    collection.add(documents=chunks, ids=ids, metadatas=metadata)
     return len(chunks)
 
 
 def retrieve(query: str, k: int = 4) -> list[dict]:
     """Return top-k chunks with source metadata and distance."""
-    if not query.strip() or _collection.count() == 0:
+    collection = _get_collection()
+    count = collection.count()
+    if not query.strip() or count == 0:
         return []
-    results = _collection.query(
-        query_texts=[query], n_results=min(k, _collection.count())
-    )
+    results = collection.query(query_texts=[query], n_results=min(k, count))
     documents = results.get("documents", [[]])[0]
     metadatas = results.get("metadatas", [[]])[0]
     distances = results.get("distances", [[]])[0]
@@ -68,20 +95,37 @@ def retrieve(query: str, k: int = 4) -> list[dict]:
 
 
 def collection_stats() -> dict:
-    """Return small, UI-safe inventory stats for the current session."""
-    items = _collection.get(include=["metadatas"])
+    """Return UI-safe inventory stats for the active session index."""
+    collection = _get_collection()
+    items = collection.get(include=["metadatas"])
     sources = sorted({m.get("source", "unknown") for m in items.get("metadatas", [])})
-    return {"chunks": _collection.count(), "sources": sources}
+    return {
+        "chunks": collection.count(),
+        "sources": sources,
+        "collection": _active_collection_name,
+    }
 
 
 def collection_is_empty() -> bool:
-    return _collection.count() == 0
+    return _get_collection().count() == 0
 
 
-def reset_collection():
-    """Wipe the collection and create a fresh index."""
+def reset_collection() -> None:
+    """Wipe only the active session collection and recreate it."""
     global _collection
-    _client.delete_collection(COLLECTION_NAME)
+    collection = _get_collection()
+    _client.delete_collection(collection.name)
     _collection = _client.get_or_create_collection(
-        name=COLLECTION_NAME, embedding_function=_embedder
+        name=collection.name, embedding_function=_embedder
     )
+
+
+def cleanup_collection(name: str) -> None:
+    """Best-effort cleanup hook for hosts that track abandoned sessions."""
+    if name and name != _active_collection_name:
+        try:
+            _client.delete_collection(name)
+        except Exception:
+            _logger.debug(
+                "Could not clean up abandoned collection %s", name, exc_info=True
+            )
