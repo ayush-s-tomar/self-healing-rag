@@ -79,7 +79,7 @@ self-healing-rag/
 │   ├── retrieval.py    # PDF extraction, chunking, Chroma index helpers
 │   └── requirements.txt
 ├── assets/             # Demo media and screenshots
-├── .github/workflows/  # Syntax and lint checks
+├── .github/workflows/  # CI: lint, compile check and tests (Python 3.11 and 3.12)
 ├── LICENSE
 └── README.md
 ```
