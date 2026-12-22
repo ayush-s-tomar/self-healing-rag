@@ -6,7 +6,7 @@
 
 Upload one or more PDFs, ask a question, and watch a LangGraph pipeline retrieve evidence, generate an answer, critique its own claims, and reformulate the search when the evidence is weak.
 
-[![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/) [![Streamlit](https://img.shields.io/badge/Streamlit-1.39-FF4B4B?logo=streamlit&logoColor=white)](https://streamlit.io/) [![LangGraph](https://img.shields.io/badge/LangGraph-cyclical%20workflow-1C3C3C)](https://www.langchain.com/langgraph) [![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
+[![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12-3776AB?logo=python&logoColor=white)](https://www.python.org/) [![Streamlit](https://img.shields.io/badge/Streamlit-1.39-FF4B4B?logo=streamlit&logoColor=white)](https://streamlit.io/) [![CI](https://github.com/ayush-s-tomar/self-healing-rag/actions/workflows/ci.yml/badge.svg)](https://github.com/ayush-s-tomar/self-healing-rag/actions/workflows/ci.yml) [![LangGraph](https://img.shields.io/badge/LangGraph-cyclical%20workflow-1C3C3C)](https://www.langchain.com/langgraph) [![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
 
 [**Live demo**](https://rag-critic-loop.streamlit.app/) · [Report a bug](https://github.com/ayush-s-tomar/self-healing-rag/issues)
 
