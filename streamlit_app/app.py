@@ -10,6 +10,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from graph import run_query
+from presentation import answer_label
 from retrieval import (
     collection_is_empty,
     collection_stats,
@@ -48,7 +49,6 @@ st.markdown(
 .shr-muted { color:var(--muted); font-size:.88rem; line-height:1.55; }
 .shr-metric { font-size:1.55rem; font-weight:800; letter-spacing:-.04em; }
 .shr-label { color:var(--muted); font-size:.72rem; text-transform:uppercase; letter-spacing:.1em; }
-.shr-answer { border:1px solid rgba(139,124,255,.35); border-radius:20px; padding:1.5rem 1.6rem; background:linear-gradient(135deg,rgba(83,68,174,.18),rgba(22,31,54,.7)); line-height:1.75; font-size:1.04rem; }
 .shr-source { border-left:2px solid var(--cyan); padding:.65rem .85rem; margin:.55rem 0; background:rgba(98,217,255,.04); border-radius:0 10px 10px 0; }
 .shr-source small { color:var(--muted); }
 .shr-step { border:1px solid var(--line); border-radius:12px; padding:.7rem .85rem; margin:.45rem 0; background:rgba(255,255,255,.025); }
@@ -207,31 +207,29 @@ if submitted:
 
 result = st.session_state.answer_state
 if result:
-    grounded = result.get("grounded", False)
-    status = result.get("final_status", "unknown")
     retry_count = result.get("retry_count", 0)
     confidence = result.get("groundedness_confidence", 0.0)
     answer = result.get("answer", "")
-    badge = (
-        "Grounded answer" if status == "answered" and grounded else "Cautious fallback"
-    )
-    color = "#72e6b2" if status == "answered" and grounded else "#ffd27d"
+    badge = answer_label(result)
+    show_confidence = badge != "No evidence found"
+    color = "#72e6b2" if badge == "Grounded answer" else "#ffd27d"
     st.markdown(
         f'<div style="color:{color};font-weight:800;letter-spacing:.08em;text-transform:uppercase;font-size:.75rem;margin:1.7rem 0 .65rem">● {badge} · {retry_count} recovery attempt(s)</div>',
         unsafe_allow_html=True,
     )
-    st.markdown(
-        f'<div class="shr-answer">{html.escape(answer).replace(chr(10), "<br>")}</div>',
-        unsafe_allow_html=True,
-    )
+    with st.container(border=True):
+        st.markdown(html.escape(answer, quote=False))
 
-    quality_cols = st.columns(3)
-    quality_values = [
-        f"{confidence:.0%}",
-        str(len(result.get("retrieved_chunks", []))),
-        str(retry_count),
-    ]
-    quality_labels = ["Groundedness confidence", "Evidence chunks", "Recovery attempts"]
+    quality_values = []
+    quality_labels = []
+    if show_confidence:
+        quality_values.append(f"{confidence:.0%}")
+        quality_labels.append("Groundedness confidence")
+    quality_values.extend(
+        [str(len(result.get("retrieved_chunks", []))), str(retry_count)]
+    )
+    quality_labels.extend(["Evidence chunks", "Recovery attempts"])
+    quality_cols = st.columns(len(quality_values))
     for col, value, label in zip(quality_cols, quality_values, quality_labels):
         with col:
             st.markdown(
