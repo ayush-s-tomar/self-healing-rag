@@ -77,7 +77,9 @@ self-healing-rag/
 │   ├── graph.py        # LangGraph workflow and per-query configuration
 │   ├── nodes.py        # Retrieval, generation, critique, recovery, fallback
 │   ├── retrieval.py    # PDF extraction, chunking, Chroma index helpers
+│   ├── presentation.py # Answer label logic (grounded / no evidence / fallback)
 │   └── requirements.txt
+├── tests/              # Unit tests for nodes, retrieval and answer labels
 ├── assets/             # Demo media and screenshots
 ├── .github/workflows/  # CI: lint, compile check and tests (Python 3.11 and 3.12)
 ├── LICENSE
